@@ -66,7 +66,7 @@ def convert_markets(con):
     print(f"  Done: {cnt:,} markets")
 
 
-def convert_orders(con, state):
+def convert_orders(con, state, until_ts=None):
     """Convert orderFilled.csv → partitioned parquet files by month."""
     if not os.path.exists(ORDER_FILE):
         print(f"ERROR: {ORDER_FILE} not found")
@@ -84,7 +84,12 @@ def convert_orders(con, state):
 
     # The CSV has a header row — skip it with header=true
     # For incremental: filter rows where timestamp > last_ts
-    where_clause = f"WHERE timestamp > {last_ts}" if last_ts > 0 else ""
+    clauses = []
+    if last_ts > 0:
+        clauses.append(f"timestamp > {last_ts}")
+    if until_ts:
+        clauses.append(f"timestamp <= {until_ts}")
+    where_clause = "WHERE " + " AND ".join(clauses) if clauses else ""
 
     # We process month by month via a COPY with PARTITION_BY
     # DuckDB handles this efficiently with streaming
@@ -152,8 +157,15 @@ def convert_orders(con, state):
 
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--until-ts", type=int, default=None, help="Only convert rows up to this timestamp")
+    args = parser.parse_args()
+
     print("=== DuckDB Parquet Converter ===")
     print(f"DuckDB version: {duckdb.__version__}")
+    if args.until_ts:
+        print(f"  Limiting to timestamp <= {args.until_ts}")
 
     con = duckdb.connect(":memory:")
     con.execute("SET memory_limit='4GB'")
@@ -162,7 +174,7 @@ def main():
     state = load_state()
 
     convert_markets(con)
-    convert_orders(con, state)
+    convert_orders(con, state, until_ts=args.until_ts)
 
     con.close()
     print("\n✓ Conversion complete")
